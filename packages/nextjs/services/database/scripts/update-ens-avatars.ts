@@ -4,18 +4,9 @@ import * as dotenv from "dotenv";
 import { and, isNull, not } from "drizzle-orm";
 import { eq } from "drizzle-orm";
 import * as path from "path";
-import {
-  createPublicClient,
-  decodeFunctionResult,
-  encodeFunctionData,
-  getChainContractAddress,
-  http,
-  namehash,
-  toHex,
-} from "viem";
+import { createPublicClient, http } from "viem";
 import { mainnet } from "viem/chains";
-import { normalize, parseAvatarRecord } from "viem/ens";
-import { packetToBytes } from "~~/node_modules/viem/utils/ens/packetToBytes";
+import { normalize } from "viem/ens";
 import { getAlchemyHttpUrl } from "~~/utils/scaffold-eth";
 
 dotenv.config({ path: path.resolve(__dirname, "../../../.env.development") });
@@ -28,36 +19,11 @@ if (!process.env.POSTGRES_URL) {
 const publicClient = createPublicClient({
   chain: mainnet,
   transport: http(getAlchemyHttpUrl(mainnet.id)),
+  // Group the concurrent ENS lookups of each batch into multicalls
+  batch: { multicall: true },
 });
 
 const BATCH_SIZE = 250;
-
-// ABI Definitions
-const ensAbi = [
-  // Universal Resolver
-  {
-    inputs: [
-      { name: "name", type: "bytes" },
-      { name: "data", type: "bytes" },
-      { name: "gatewayUrls", type: "string[]" },
-    ],
-    name: "resolve",
-    outputs: [{ name: "", type: "bytes" }],
-    stateMutability: "view",
-    type: "function" as const,
-  },
-  // Text Resolver
-  {
-    inputs: [
-      { name: "node", type: "bytes32" },
-      { name: "key", type: "string" },
-    ],
-    name: "text",
-    outputs: [{ name: "", type: "string" }],
-    stateMutability: "view",
-    type: "function" as const,
-  },
-] as const;
 
 /**
  * Splits an array into chunks of specified size
@@ -77,61 +43,16 @@ async function batchGetEnsAvatars(ensNames: string[]): Promise<Record<string, st
   const results: Record<string, string | null> = {};
   const ensNameChunks = chunk(ensNames, BATCH_SIZE);
 
-  const universalResolverAddress = getChainContractAddress({
-    chain: mainnet,
-    contract: "ensUniversalResolver",
-  });
-
   for (const batch of ensNameChunks) {
-    const avatarCalls = batch.map(name => {
-      const normalizedName = normalize(name);
-      const node = namehash(normalizedName);
-      const data = encodeFunctionData({
-        abi: ensAbi,
-        functionName: "text",
-        args: [node, "avatar"],
-      });
-
-      return {
-        address: universalResolverAddress,
-        abi: ensAbi,
-        functionName: "resolve",
-        args: [toHex(packetToBytes(normalizedName)), data, []],
-        originalName: name,
-      } as const;
-    });
-
-    const avatarResults = await publicClient.multicall({
-      contracts: avatarCalls,
-      allowFailure: true,
-    });
-
-    const processedResults = await Promise.all(
-      avatarResults.map(async (res, i) => {
-        const { originalName } = avatarCalls[i];
-        if (res.status === "success" && res.result !== "0x") {
-          try {
-            // Decode the result from the universal resolver
-            const decodedResult = decodeFunctionResult({
-              abi: ensAbi,
-              functionName: "text",
-              data: res.result,
-            });
-
-            const avatarRecord = await parseAvatarRecord(publicClient, { record: decodedResult });
-            return { name: originalName, avatar: avatarRecord || null };
-          } catch (error) {
-            return { name: originalName, avatar: null };
-          }
+    await Promise.all(
+      batch.map(async name => {
+        try {
+          results[name] = await publicClient.getEnsAvatar({ name: normalize(name) });
+        } catch (error) {
+          results[name] = null;
         }
-        return { name: originalName, avatar: null };
       }),
     );
-
-    // Convert processed results to the expected format
-    processedResults.forEach(({ name, avatar }) => {
-      results[name] = avatar;
-    });
 
     console.log(`Got ${batch.length} ENS avatars. Continuing...`);
     // Add delay between batches to avoid rate limiting
