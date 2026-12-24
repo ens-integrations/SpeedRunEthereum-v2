@@ -19,8 +19,8 @@ if (!process.env.POSTGRES_URL) {
 const publicClient = createPublicClient({
   chain: mainnet,
   transport: http(getAlchemyHttpUrl(mainnet.id)),
-  // Group the concurrent ENS lookups of each batch into multicalls
-  batch: { multicall: true },
+  // Group the concurrent ENS lookups of each batch into multicalls (the default size only fits 2-3 lookups)
+  batch: { multicall: { batchSize: 4_096 } },
 });
 
 const BATCH_SIZE = 250;
