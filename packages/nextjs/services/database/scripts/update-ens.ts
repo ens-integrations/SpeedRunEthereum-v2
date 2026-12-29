@@ -4,9 +4,8 @@ import * as dotenv from "dotenv";
 import { isNull } from "drizzle-orm";
 import { eq } from "drizzle-orm";
 import * as path from "path";
-import { createPublicClient, getChainContractAddress, http, toHex } from "viem";
+import { createPublicClient, http } from "viem";
 import { mainnet } from "viem/chains";
-import { packetToBytes } from "~~/node_modules/viem/utils/ens/packetToBytes";
 import { getAlchemyHttpUrl } from "~~/utils/scaffold-eth";
 
 dotenv.config({ path: path.resolve(__dirname, "../../../.env.development") });
@@ -19,23 +18,11 @@ if (!process.env.POSTGRES_URL) {
 const publicClient = createPublicClient({
   chain: mainnet,
   transport: http(getAlchemyHttpUrl(mainnet.id)),
+  // Group the concurrent ENS lookups of each batch into multicalls (the default size only fits 2-3 lookups)
+  batch: { multicall: { batchSize: 4_096 } },
 });
 
 const BATCH_SIZE = 500;
-
-// ABI Definitions
-const universalResolverReverseAbi = [
-  {
-    inputs: [{ name: "name", type: "bytes" }],
-    name: "reverse",
-    outputs: [
-      { name: "name", type: "string" },
-      { name: "address", type: "address" },
-    ],
-    stateMutability: "view",
-    type: "function" as const,
-  },
-] as const;
 
 /**
  * Splits an array into chunks of specified size
@@ -55,44 +42,17 @@ async function batchGetENS(addresses: `0x${string}`[]): Promise<Record<string, s
   const results: Record<string, string | null> = {};
   const addressChunks = chunk(addresses, BATCH_SIZE);
 
-  const universalResolverAddress = getChainContractAddress({
-    chain: mainnet,
-    contract: "ensUniversalResolver",
-  });
-
   for (const batch of addressChunks) {
-    const reverseCalls = batch.map(addr => {
-      const cleanAddr = addr.toLowerCase().startsWith("0x") ? addr.toLowerCase() : `0x${addr.toLowerCase()}`;
-      const reverseNode = `${cleanAddr.slice(2)}.addr.reverse`;
-
-      return {
-        address: universalResolverAddress,
-        abi: universalResolverReverseAbi,
-        functionName: "reverse",
-        args: [toHex(packetToBytes(reverseNode))],
-        originalAddress: addr,
-      } as const;
-    });
-
-    const reverseResults = await publicClient.multicall({
-      contracts: reverseCalls,
-      allowFailure: true,
-    });
-
-    reverseResults.forEach((res, i) => {
-      const { originalAddress } = reverseCalls[i];
-      if (res.status === "success") {
-        const [name, resolvedAddress] = res.result;
-        // Verify that the resolved address matches the input address
-        if (resolvedAddress.toLowerCase() === originalAddress.toLowerCase()) {
-          results[originalAddress] = name;
-        } else {
-          results[originalAddress] = null;
+    await Promise.all(
+      batch.map(async address => {
+        try {
+          // Resolves through the Universal Resolver and verifies that the name points back to the address
+          results[address] = await publicClient.getEnsName({ address });
+        } catch (error) {
+          results[address] = null;
         }
-      } else {
-        results[originalAddress] = null;
-      }
-    });
+      }),
+    );
 
     // Add delay between batches to avoid rate limiting
     await new Promise(resolve => setTimeout(resolve, 200));

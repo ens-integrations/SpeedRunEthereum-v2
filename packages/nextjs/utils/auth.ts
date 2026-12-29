@@ -7,10 +7,11 @@ import { mainnet } from "viem/chains";
 import { type SiweMessage, parseSiweMessage, validateSiweMessage } from "viem/siwe";
 import { UserRole } from "~~/services/database/config/types";
 import { getUserByAddress } from "~~/services/database/repositories/users";
+import { getAlchemyHttpUrl } from "~~/utils/scaffold-eth";
 
 export const publicClient = createPublicClient({
   chain: mainnet,
-  transport: http(),
+  transport: http(getAlchemyHttpUrl(mainnet.id)),
 });
 
 export const providers = [

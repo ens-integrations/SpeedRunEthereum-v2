@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAddress } from "viem";
+import { isENS } from "~~/components/scaffold-eth/Input/utils";
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -15,8 +16,8 @@ export async function middleware(request: NextRequest) {
         return NextResponse.next();
       }
 
-      // Check if it's an ENS name
-      if (addressOrEns && (addressOrEns as string).endsWith(".eth")) {
+      // Check if it's an ENS name (any dot-separated name, not only .eth)
+      if (isENS(addressOrEns)) {
         try {
           // Construct the full URL for the API call
           const apiUrl = new URL(`/api/users/by-ens/${addressOrEns}`, request.url);

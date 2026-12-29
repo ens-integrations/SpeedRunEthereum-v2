@@ -6,6 +6,15 @@ import { normalize } from "viem/ens";
 import { useEnsAddress, useEnsAvatar, useEnsName } from "wagmi";
 import { CommonInputProps, InputBase, isENS } from "~~/components/scaffold-eth";
 
+// Returns undefined for a name that can't exist in ENS, like "alice..eth"
+const normalizeEnsName = (name: string) => {
+  try {
+    return normalize(name);
+  } catch {
+    return undefined;
+  }
+};
+
 /**
  * Address input with ENS name resolution
  */
@@ -18,6 +27,9 @@ export const AddressInput = ({ value, name, placeholder, onChange, disabled }: C
 
   // If the user changes the input after an ENS name is already resolved, we want to remove the stale result
   const settledValue = isDebouncedValueLive ? debouncedValue : undefined;
+  const settledEnsName = settledValue && isENS(settledValue) ? normalizeEnsName(settledValue) : undefined;
+  // Mark the field as an error right away instead of looking up a name that can't resolve
+  const isInvalidEnsName = isENS(settledValue) && !settledEnsName;
 
   const {
     data: ensAddress,
@@ -25,11 +37,11 @@ export const AddressInput = ({ value, name, placeholder, onChange, disabled }: C
     isError: isEnsAddressError,
     isSuccess: isEnsAddressSuccess,
   } = useEnsAddress({
-    name: settledValue,
+    name: settledEnsName,
     chainId: 1,
     query: {
       gcTime: 30_000,
-      enabled: isDebouncedValueLive && isENS(debouncedValue),
+      enabled: Boolean(settledEnsName),
     },
   });
 
@@ -82,7 +94,7 @@ export const AddressInput = ({ value, name, placeholder, onChange, disabled }: C
     <InputBase<Address>
       name={name}
       placeholder={placeholder}
-      error={ensAddress === null}
+      error={ensAddress === null || isInvalidEnsName}
       value={value as Address}
       onChange={onChange}
       disabled={isEnsAddressLoading || isEnsNameLoading || disabled}
